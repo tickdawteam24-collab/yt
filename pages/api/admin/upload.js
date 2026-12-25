@@ -13,7 +13,7 @@ export default async function handler(req, res) {
 
   // Admin password check
   const adminPass = req.headers["x-admin-password"];
-  if (adminPass !== process.env.ADMIN_PASSWORD) {
+  if (!process.env.ADMIN_PASSWORD || adminPass !== process.env.ADMIN_PASSWORD) {
     return res.status(401).json({ error: "Unauthorized" });
   }
 

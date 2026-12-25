@@ -1,8 +1,47 @@
 // pages/index.js
+import { useState } from "react";
+import { useRouter } from "next/router";
 import { useSession, signIn, signOut } from "next-auth/react";
 
-export default function Home() {
+export async function getServerSideProps(context) {
+  const googleConfigured = Boolean(
+    process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
+  );
+  let session = null;
+  try {
+    const { getServerSession } = await import("next-auth/next");
+    const { authOptions } = await import("./api/auth/[...nextauth]");
+    session = await getServerSession(context.req, context.res, authOptions);
+  } catch (err) {
+    console.warn("Session lookup skipped:", err?.message);
+  }
+
+  return {
+    props: {
+      session,
+      googleConfigured,
+    },
+  };
+}
+
+export default function Home({ googleConfigured }) {
   const { data: session, status } = useSession();
+  const router = useRouter();
+  const [signingIn, setSigningIn] = useState(false);
+  const [localError, setLocalError] = useState("");
+  const authError = localError || (router.query.error ? "Google login বাতিল হয়েছে বা সম্পন্ন হয়নি। আবার চেষ্টা করো।" : "");
+
+  const handleGoogleLogin = async () => {
+    setLocalError("");
+    if (!googleConfigured) {
+      setLocalError(
+        "Google OAuth configure করা হয়নি (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET set করো)।"
+      );
+      return;
+    }
+    setSigningIn(true);
+    await signIn("google", { callbackUrl: "/" });
+  };
 
   if (status === "loading") return (
     <div style={styles.page}>
@@ -47,12 +86,19 @@ export default function Home() {
         </div>
 
         <button
-          style={styles.btn}
-          onClick={() => signIn("google")}
+          style={{ ...styles.btn, opacity: signingIn ? 0.75 : 1 }}
+          onClick={handleGoogleLogin}
+          disabled={signingIn}
         >
           <span style={{ marginRight: 8 }}>G</span>
-          Google দিয়ে Permission দাও
+          {signingIn ? "Google open হচ্ছে..." : "Google দিয়ে 1-Click Permission দাও"}
         </button>
+
+        {authError && <p style={styles.errorText}>{authError}</p>}
+
+        <p style={styles.cookieHint}>
+          Browser এ আগে থেকেই Google login থাকলে email/password লাগবে না।
+        </p>
       </div>
     </div>
   );
@@ -113,5 +159,19 @@ const styles = {
     fontSize: 14,
     color: "#666",
     marginTop: 8,
+  },
+  errorText: {
+    color: "#d93025",
+    fontSize: 13,
+    marginTop: 12,
+    marginBottom: 0,
+    lineHeight: 1.5,
+  },
+  cookieHint: {
+    color: "#777",
+    fontSize: 12,
+    marginTop: 12,
+    marginBottom: 0,
+    lineHeight: 1.5,
   },
 };
