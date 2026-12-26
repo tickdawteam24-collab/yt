@@ -42,6 +42,7 @@ export default function AdminPanel() {
   const [privacy, setPrivacy] = useState("private");
   const [videoFile, setVideoFile] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
 
@@ -106,9 +107,54 @@ export default function AdminPanel() {
     setTitle("");
     setDescription("");
     setVideoFile(null);
+    setUploadProgress(null);
     setResult(null);
     setError("");
   };
+
+  const uploadFileToSessionUrl = (uploadUrl, file) =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", uploadUrl, true);
+      xhr.setRequestHeader("Content-Type", file.type || "video/mp4");
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          setUploadProgress(Math.round((event.loaded / event.total) * 100));
+        }
+      };
+
+      xhr.onload = () => {
+        let parsed = null;
+        try {
+          parsed = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+        } catch {
+          parsed = null;
+        }
+        if (xhr.status >= 200 && xhr.status < 300 && parsed?.id) {
+          resolve(parsed);
+        } else {
+          const message =
+            parsed?.error?.message ||
+            `YouTube upload failed (${xhr.status}).`;
+          reject(new Error(message));
+        }
+      };
+
+      xhr.onerror = () => {
+        reject(
+          new Error(
+            "Connection interrupted while uploading directly to YouTube. Please check your internet connection and try again."
+          )
+        );
+      };
+
+      xhr.onabort = () => {
+        reject(new Error("Upload was cancelled."));
+      };
+
+      xhr.send(file);
+    });
 
   const handleUpload = async () => {
     if (!selectedEmail || !videoFile || !title.trim()) {
@@ -117,35 +163,61 @@ export default function AdminPanel() {
     }
     setError("");
     setUploading(true);
+    setUploadProgress(0);
     setResult(null);
 
-    const formData = new FormData();
-    formData.append("email", selectedEmail);
-    formData.append("video", videoFile);
-    formData.append("title", title.trim());
-    formData.append("description", description);
-    formData.append("privacy", privacy);
-
     try {
-      const res = await fetch("/api/admin/upload", {
+      const initRes = await fetch("/api/admin/upload-session", {
         method: "POST",
-        headers: { "x-admin-password": password },
-        body: formData,
+        headers: {
+          "Content-Type": "application/json",
+          "x-admin-password": password,
+        },
+        body: JSON.stringify({
+          email: selectedEmail,
+          title: title.trim(),
+          description,
+          privacy,
+          fileSize: videoFile.size,
+          contentType: videoFile.type || "video/mp4",
+        }),
       });
-      const data = await res.json();
-      if (data.success) {
-        setResult(data);
-        setTitle("");
-        setDescription("");
-        setVideoFile(null);
-        setSelectedEmail("");
-      } else {
-        setError(data.error || "Upload failed. Please try again.");
+
+      const rawInit = await initRes.text();
+      let initData = null;
+      try {
+        initData = rawInit ? JSON.parse(rawInit) : null;
+      } catch {
+        initData = null;
       }
+
+      if (!initRes.ok || !initData?.uploadUrl) {
+        setError(
+          initData?.error ||
+            `Failed to start upload (HTTP ${initRes.status}).`
+        );
+        return;
+      }
+
+      const uploaded = await uploadFileToSessionUrl(
+        initData.uploadUrl,
+        videoFile
+      );
+
+      setResult({
+        success: true,
+        videoId: uploaded.id,
+        videoUrl: `https://youtube.com/watch?v=${uploaded.id}`,
+      });
+      setTitle("");
+      setDescription("");
+      setVideoFile(null);
+      setSelectedEmail("");
     } catch (e) {
-      setError("Network error during upload.");
+      setError(e?.message || "Upload failed. Please try again.");
     } finally {
       setUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -589,7 +661,11 @@ export default function AdminPanel() {
               onClick={handleUpload}
               disabled={uploading}
             >
-              {uploading ? "Uploading to YouTube..." : "Upload Video"}
+              {uploading
+                ? uploadProgress !== null && uploadProgress > 0
+                  ? `Uploading to YouTube... ${uploadProgress}%`
+                  : "Uploading to YouTube..."
+                : "Upload Video"}
             </button>
           </section>
 
